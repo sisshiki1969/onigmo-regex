@@ -103,6 +103,13 @@ fn compile() {
     .expect("Can't write config.h to OUT_DIR");
 
     cc.include(out_dir); // Read config.h from there
+    // The Unicode tables CRuby ships (enc/unicode/<version>/ of the CRuby
+    // release monoruby conforms to), kept in the crate's own `enc/unicode/`
+    // like `enc/cesu_8.c`. `enc/unicode.c` includes them as "casefold.h"
+    // and "name2ctype.h", which the preprocessor looks up along the -I
+    // paths in order, so this directory has to come before the
+    // submodule's `enc/unicode`, whose tables are Unicode 12.1.
+    cc.include("enc/unicode");
     cc.include(src);
     cc.include(src.join("enc"));
     cc.include(src.join("enc/jis"));
@@ -196,6 +203,30 @@ fn compile() {
     for file in ["enc/cesu_8.c"] {
         println!("cargo:rerun-if-changed={file}");
         cc.file(file);
+    }
+    // The versions the tables were generated from, for
+    // `UNICODE_VERSION` / `UNICODE_EMOJI_VERSION` (Onigmo's own
+    // `onigenc_unicode_version_string` is compiled out, `#if 0`).
+    for (file, name, var) in [
+        (
+            "enc/unicode/casefold.h",
+            "ONIG_UNICODE_VERSION_STRING",
+            "ONIGMO_UNICODE_VERSION",
+        ),
+        (
+            "enc/unicode/name2ctype.h",
+            "ONIG_UNICODE_EMOJI_VERSION_STRING",
+            "ONIGMO_UNICODE_EMOJI_VERSION",
+        ),
+    ] {
+        println!("cargo:rerun-if-changed={file}");
+        let text = std::fs::read_to_string(file).expect(file);
+        let prefix = format!("#define {name} \"");
+        let version = text
+            .lines()
+            .find_map(|l| l.strip_prefix(prefix.as_str())?.strip_suffix('"'))
+            .unwrap_or_else(|| panic!("no {name} in {file}"));
+        println!("cargo:rustc-env={var}={version}");
     }
 
     cc.warnings(false); // not actionable by the end user
