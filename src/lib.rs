@@ -1399,4 +1399,48 @@ mod test {
             OnigmoOption::IgnoreCase,
         );
     }
+
+    /// Unicode 15.1's GB9c: an Indic conjunct (consonant, virama, consonant)
+    /// is one extended grapheme cluster, as CRuby 4.0.9's `\X` has it.
+    #[test]
+    fn extended_grapheme_cluster_joins_indic_conjuncts() {
+        let first = |s: &str| {
+            Regex::new(r"\A\X")
+                .unwrap()
+                .find(s)
+                .unwrap()
+                .map(|(b, e)| s[b..e].to_string())
+        };
+        // क्ष: KA, VIRAMA (InCB=Linker), SSA.
+        assert_eq!(Some("क्ष".to_string()), first("क्ष"));
+        // A chain of them, and one followed by a dependent vowel sign.
+        assert_eq!(Some("क्क्क".to_string()), first("क्क्कx"));
+        assert_eq!(Some("क्षि".to_string()), first("क्षि"));
+        // InCB=Extend (a nukta, ZWJ) on either side of the linker.
+        assert_eq!(Some("क़्\u{200D}ष".to_string()), first("क़्\u{200D}ष"));
+        // Without a linker, or with no consonant after it, nothing joins.
+        assert_eq!(Some("क".to_string()), first("कष"));
+        assert_eq!(Some("क्".to_string()), first("क्a"));
+        // Bengali and Gujarati conjuncts too; a Tamil virama is not a
+        // linker (InCB=Extend), so க்ஷ stays two clusters.
+        assert_eq!(Some("ক্ষ".to_string()), first("ক্ষ"));
+        assert_eq!(Some("ક્ષ".to_string()), first("ક્ષ"));
+        assert_eq!(Some("க்".to_string()), first("க்ஷ"));
+
+        // The same in UTF-16LE, whose `[^Control CR LF]` is built by
+        // inverting a code-range buffer.
+        let utf16 = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+        let re = |pattern: &str| {
+            Regex::new_bytes_with_encoding(
+                &utf16(pattern),
+                OnigmoOption::None,
+                OnigmoEncoding::UTF16LE,
+            )
+            .unwrap()
+        };
+        let subject = utf16("क्षa");
+        let search = |re: Regex| re.search_bytes(&subject, 0, subject.len(), None).unwrap();
+        assert_eq!(Some(0), search(re(r"\A\Xa")));
+        assert_eq!(None, search(re(r"\A\X\Xa")));
+    }
 }
