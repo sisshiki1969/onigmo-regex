@@ -83,6 +83,15 @@ unsafe extern "C" {
     static OnigEncodingCESU_8: OnigEncodingType;
 }
 
+/// The Unicode version of the property and case-folding tables the
+/// engine was built with (CRuby's `RbConfig::CONFIG["UNICODE_VERSION"]`),
+/// read by `build.rs` from `enc/unicode/casefold.h`.
+pub const UNICODE_VERSION: &str = env!("ONIGMO_UNICODE_VERSION");
+/// The Unicode Emoji version of the emoji property tables
+/// (`RbConfig::CONFIG["UNICODE_EMOJI_VERSION"]`), read by `build.rs`
+/// from `enc/unicode/name2ctype.h`.
+pub const UNICODE_EMOJI_VERSION: &str = env!("ONIGMO_UNICODE_EMOJI_VERSION");
+
 impl OnigmoEncoding {
     pub fn as_type(&self) -> OnigEncoding {
         unsafe {
@@ -1360,5 +1369,34 @@ mod test {
                 subject.len()
             );
         }
+    }
+
+    #[test]
+    fn unicode_17_tables() {
+        assert_eq!("17.0.0", UNICODE_VERSION);
+        assert_eq!("17.0", UNICODE_EMOJI_VERSION);
+        // CJK Extension G (Unicode 13.0) and H (15.0).
+        assert_regex(Some(&["\u{30000}"]), "\u{30000}", r"\p{Han}");
+        assert_regex(Some(&["\u{30000}"]), "\u{30000}", r"\p{Age=13.0}");
+        assert_regex(Some(&["\u{31350}"]), "\u{31350}", r"\p{Han}");
+        assert_regex(Some(&["\u{31350}"]), "\u{31350}", r"\p{Age=15.0}");
+        assert_regex(None, "\u{31350}", r"\p{Age=14.0}");
+        // U+1FAD0 BLUEBERRIES (13.0), U+1FAE9 (16.0), U+1FAEA (17.0).
+        assert_regex(Some(&["\u{1FAD0}"]), "\u{1FAD0}", r"\p{Assigned}");
+        assert_regex(Some(&["\u{1FAEA}"]), "\u{1FAEA}", r"\p{Age=17.0}");
+        assert_regex(None, "\u{1FAEA}", r"\p{Age=16.0}");
+        // Scripts added after 12.1.
+        assert_regex(Some(&["\u{10F70}"]), "\u{10F70}", r"\p{Old_Uyghur}");
+        assert_regex(Some(&["\u{11F00}"]), "\u{11F00}", r"\p{Kawi}");
+        // Emoji property aliases the 12.1 tables did not know.
+        assert!(Regex::new(r"\p{EPres}").is_ok());
+        assert!(Regex::new(r"\p{ExtPict}").is_ok());
+        // Case folding of a pair added in 14.0: U+2C2F / U+2C5F.
+        assert_regex_with_mode(
+            Some(&["\u{2C5F}"]),
+            "\u{2C5F}",
+            "\u{2C2F}",
+            OnigmoOption::IgnoreCase,
+        );
     }
 }
