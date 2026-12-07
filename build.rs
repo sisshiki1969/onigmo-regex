@@ -1,6 +1,9 @@
 use std::env;
 use std::path::{Path, PathBuf};
 
+#[path = "patches/regparse.rs"]
+mod regparse_patch;
+
 fn main() {
     // `git submodule init update --init --recursive` is needed to
     // fetch the oniguruma submodule.
@@ -102,7 +105,7 @@ fn compile() {
     )
     .expect("Can't write config.h to OUT_DIR");
 
-    cc.include(out_dir); // Read config.h from there
+    cc.include(&out_dir); // Read config.h from there
     // The Unicode tables CRuby ships (enc/unicode/<version>/ of the CRuby
     // release monoruby conforms to), kept in the crate's own `enc/unicode/`
     // like `enc/cesu_8.c`. `enc/unicode.c` includes them as "casefold.h"
@@ -118,7 +121,6 @@ fn compile() {
     let files = [
         "regexec.c",
         "regerror.c",
-        "regparse.c",
         "regext.c",
         "regcomp.c",
         "reggnu.c",
@@ -197,6 +199,19 @@ fn compile() {
     for file in files.iter() {
         cc.file(src.join(file));
     }
+
+    // regparse.c is compiled from a copy with CRuby's later changes
+    // applied (patches/regparse.rs). It keeps finding its headers in the
+    // submodule through the -I paths above.
+    let regparse = src.join("regparse.c");
+    println!("cargo:rerun-if-changed={}", regparse.display());
+    println!("cargo:rerun-if-changed=patches/regparse.rs");
+    let patched = regparse_patch::apply(
+        std::fs::read_to_string(&regparse).expect("onigmo/regparse.c"),
+    );
+    let patched_path = out_dir.join("regparse.c");
+    std::fs::write(&patched_path, patched).expect("Can't write regparse.c to OUT_DIR");
+    cc.file(patched_path);
 
     // Encodings CRuby has and upstream Onigmo does not, kept in the
     // crate's own `enc/` (the submodule stays upstream's tree).
